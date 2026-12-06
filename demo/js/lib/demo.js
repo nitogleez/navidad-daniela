@@ -122,8 +122,9 @@ export function createDemoBackend() {
   save();
   const isAdminPage = /admin/.test(location.pathname) || window.APP_PANEL === true;
   const st = (id) => db.letter_states[id] || {};
-  const visible = (l) => l.status === 'published' && (!l.publish_at || l.publish_at <= new Date().toISOString())
-    && l.letter_date <= today() && (l.unlock_type === 'none' || st(l.id).unlocked_at);
+  const allOpen = () => window.DEMO_ALL_OPEN === true;
+  const visible = (l) => l.status === 'published' && (allOpen() || !l.publish_at || l.publish_at <= new Date().toISOString())
+    && (allOpen() || l.letter_date <= today()) && (l.unlock_type === 'none' || st(l.id).unlocked_at);
   const card = (l) => {
     const s = st(l.id); const hidden = l.is_mystery && !s.opened_at;
     return { id: l.id, date: l.letter_date, kind: l.kind, category: l.category, is_mystery: l.is_mystery, title: hidden ? null : l.title, teaser: l.teaser,

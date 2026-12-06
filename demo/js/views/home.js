@@ -124,7 +124,7 @@ async function renderAdvent(app, ctx) {
     const x = byDate[d];
     const dd = new Date(d + 'T12:00:00Z');
     const label = dd.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace('.', '');
-    const future = d > ctx.today;
+    const future = d > ctx.today && window.DEMO_ALL_OPEN !== true;
     const cls = ['win', future && 'locked', d === ctx.today && 'today', x && (x.opened ? 'opened' : 'new'), !future && !x && 'empty'].filter(Boolean).join(' ');
     const aria = future ? `Día ${i + 1}, ${label}: todavía cerrada` : x ? `Día ${i + 1}, ${label}: ${x.opened ? (x.title || 'carta') : 'sin abrir'}` : `Día ${i + 1}, ${label}`;
     const month = dd.toLocaleDateString('es-ES', { month: 'short', timeZone: 'UTC' }).replace('.', '');
