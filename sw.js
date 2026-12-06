@@ -1,5 +1,5 @@
 // Service worker: la web se abre sin conexión y recibe los avisos push.
-const VERSION = 'd365-v1.2.0';
+const VERSION = 'd365-v1.3.0';
 const SHELL = [
   './', './index.html', './config.js', './manifest.webmanifest',
   './css/base.css', './css/app.css',
