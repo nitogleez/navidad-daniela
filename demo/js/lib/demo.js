@@ -252,7 +252,7 @@ export function createDemoBackend() {
       return await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
     },
     async removeFile() {},
-    async ai() { throw new Error('En modo demostración no se generan cartas con IA. Configura Supabase y tu clave de IA (ver README) y funcionará desde aquí.'); },
+    async ai() { throw new Error('No disponible en esta vista.'); },
     exportAll() { return clone(db); },
   };
 }

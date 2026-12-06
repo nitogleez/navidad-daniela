@@ -154,7 +154,7 @@ async function boot() {
   if (IS_DEMO) {
     const r = document.createElement('div');
     r.className = 'demo-ribbon';
-    r.textContent = 'Modo demostración';
+    r.textContent = 'Vista de ejemplo';
     document.body.appendChild(r);
   }
   app.be = await getBackend();
