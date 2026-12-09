@@ -174,6 +174,7 @@ export async function renderLetters(adm) {
   const readerIds = new Set(readers.map((r) => r.id));
   const picked = new Set();
   let selecting = false;
+  let skipClick = false; // el clic que llega al soltar tras mantener pulsado no debe deshacer la selección
   adm.main.innerHTML = `<div class="row"><h1>Cartas</h1><span class="spacer"></span><a class="btn btn-gold" href="#/escribir">${icon('plus', 'icon-sm')} Nueva</a></div>
     <p class="lede">${rows.length} en total. Toca una para editarla, programarla o borrarla. «Ella» indica si ${esc(adm.settings.reader_name)} ya la ha abierto; lo que abras tú desde su web no cuenta.</p>
     <form class="grid-3" id="flt" style="margin-bottom:1rem">
@@ -181,16 +182,16 @@ export async function renderLetters(adm) {
       ${sel('kind', 'Tipo', [['', 'Todos'], ...Object.entries(KIND_LABEL)], filters.kind)}
       ${inp('month', 'Mes', filters.month, { type: 'month' })}
     </form>
-    <div class="row sel-tools" style="margin-bottom:1rem">
-      <button class="btn btn-sm" type="button" id="sel-all">${icon('check', 'icon-sm')} Seleccionar todas</button>
-      <button class="btn btn-sm" type="button" id="sel-some">Seleccionar</button>
-    </div>
+    <p class="muted sel-hint" style="margin:0 0 .8rem">Mantén pulsada una carta para seleccionar varias.</p>
     <table class="table responsive" id="tbl"><thead><tr><th class="ck" hidden></th><th>Fecha</th><th>Título</th><th>Tipo</th><th>Estado</th><th>Ella</th></tr></thead><tbody id="tb"></tbody></table>
     <div class="bulk-bar" id="bulk" hidden role="region" aria-label="Acciones con las cartas seleccionadas">
       <div class="bulk-in">
-        <b id="bulk-n">0 seleccionadas</b>
+        <div class="bulk-top">
+          <b id="bulk-n">0 seleccionadas</b>
+          <button class="btn btn-sm" type="button" id="sel-all">Seleccionar todas</button>
+          <button class="btn btn-sm btn-quiet" type="button" id="bulk-x">Cancelar</button>
+        </div>
         <div class="bulk-actions">${BULK.map((b) => `<button class="btn btn-sm ${b.cls || ''}" type="button" data-bulk="${b.id}">${icon(b.icon, 'icon-sm')} ${b.label}</button>`).join('')}</div>
-        <button class="btn btn-sm btn-quiet" type="button" id="bulk-x">Cancelar</button>
       </div>
     </div>`;
   const tb = $('#tb', adm.main), bar = $('#bulk', adm.main);
@@ -204,8 +205,8 @@ export async function renderLetters(adm) {
     $('#tbl', adm.main).classList.toggle('selecting', selecting);
     $('th.ck', adm.main).hidden = !selecting;
     const all = f.length > 0 && f.every((l) => picked.has(l.id));
-    $('#sel-all', adm.main).innerHTML = `${icon('check', 'icon-sm')} ${all ? 'Quitar selección' : 'Seleccionar todas'}`;
-    $('#sel-some', adm.main).textContent = selecting ? 'Terminar' : 'Seleccionar';
+    $('#sel-all', adm.main).textContent = all ? 'Quitar todas' : 'Seleccionar todas';
+    $('.sel-hint', adm.main).hidden = selecting;
     $$('tr[data-id]', tb).forEach((tr) => {
       const on = picked.has(tr.dataset.id);
       tr.classList.toggle('picked', on);
@@ -224,12 +225,34 @@ export async function renderLetters(adm) {
         <td class="hide-m">${catPill(l.category || l.kind)}</td><td class="st">${pill(l.status)}</td>
         <td class="hide-m muted">${s?.opened_at ? 'Leída' : (l.status === 'published' ? 'Sin abrir' : '')}${s?.favorite ? ' · favorita' : ''}</td></tr>`;
     }).join('') || `<tr><td colspan="6" class="muted">No hay cartas con estos filtros.</td></tr>`;
-    $$('tr[data-id]', tb).forEach((tr) => tr.addEventListener('click', (e) => {
-      if (!selecting) { adm.go(tr.dataset.href); return; }
-      const id = tr.dataset.id;
-      if (e.target.matches('input[type=checkbox]') ? !e.target.checked : picked.has(id)) picked.delete(id); else picked.add(id);
-      sync();
-    }));
+    $$('tr[data-id]', tb).forEach((tr) => {
+      // Mantener pulsada una carta entra en modo selección con esa carta marcada
+      let timer = 0, x0 = 0, y0 = 0;
+      const stop = () => { clearTimeout(timer); tr.classList.remove('holding'); };
+      tr.addEventListener('pointerdown', (e) => {
+        skipClick = false;
+        if (e.button > 0 || selecting) return;
+        x0 = e.clientX; y0 = e.clientY;
+        tr.classList.add('holding');
+        timer = setTimeout(() => {
+          skipClick = true; tr.classList.remove('holding');
+          selecting = true; picked.add(tr.dataset.id);
+          try { navigator.vibrate?.(15); } catch { /* nada */ }
+          draw();
+        }, 480);
+      });
+      tr.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - x0) > 10 || Math.abs(e.clientY - y0) > 10) stop(); });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => tr.addEventListener(ev, stop));
+      tr.addEventListener('contextmenu', (e) => e.preventDefault());
+      tr.addEventListener('click', (e) => {
+        if (skipClick) { skipClick = false; e.preventDefault(); return; }
+        if (!selecting) { adm.go(tr.dataset.href); return; }
+        const id = tr.dataset.id;
+        if (e.target.matches('input[type=checkbox]') ? !e.target.checked : picked.has(id)) picked.delete(id); else picked.add(id);
+        if (!picked.size) selecting = false;
+        draw();
+      });
+    });
     sync();
   };
   $('#flt', adm.main).addEventListener('input', (e) => {
@@ -244,7 +267,6 @@ export async function renderLetters(adm) {
     if (all) picked.clear(); else f.forEach((l) => picked.add(l.id));
     draw();
   });
-  $('#sel-some', adm.main).addEventListener('click', () => { selecting = !selecting; if (!selecting) picked.clear(); draw(); });
   $('#bulk-x', adm.main).addEventListener('click', () => { selecting = false; picked.clear(); draw(); });
   $$('[data-bulk]', bar).forEach((b) => b.addEventListener('click', async () => {
     const chosen = rows.filter((l) => picked.has(l.id));
