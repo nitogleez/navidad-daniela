@@ -442,6 +442,7 @@ export async function renderWrite(adm) {
       <p class="muted" style="margin:0">Mete de golpe un archivo de cartas ya escritas (el «importar-en-el-panel.json»). Cada una se coloca en su fecha. Si un día ya tiene carta, ese día se salta.</p>
       <label class="field"><span>Archivo .json</span><input class="input" type="file" name="file" accept=".json,application/json" required></label>
       ${chk('approve', 'Aprobarlas ya (se abrirán solas cada día a su hora)', true)}
+      ${chk('replace', 'Si ya hay carta ese día, sustituir su texto por el nuevo', false)}
       <div><button class="btn btn-gold" type="submit" data-busy="Importando…">${icon('download', 'icon-sm')} Importar</button></div>
       <p class="muted" id="imp-out" style="margin:0"></p>
     </form>`;
@@ -469,7 +470,8 @@ export async function renderWrite(adm) {
     const file = f.file.files[0];
     if (!file) return toast('Elige el archivo primero.', { error: true });
     busy(e.submitter, async () => {
-      const r = await importBundle(adm, JSON.parse(await file.text()), f.approve.checked);
+      if (f.replace.checked && !confirmDanger('Las cartas de los días que ya tengan una se van a sustituir por las del archivo. El texto anterior se pierde. ¿Seguir?')) return;
+      const r = await importBundle(adm, JSON.parse(await file.text()), f.approve.checked, f.replace.checked);
       $('#imp-out', adm.main).textContent = r;
       toast('Importación terminada.');
     }).catch((err) => { if (err instanceof SyntaxError) toast('Ese archivo no es un .json válido.', { error: true }); });
@@ -477,18 +479,29 @@ export async function renderWrite(adm) {
 }
 
 // Importa cartas (y, si vienen, recuerdos, fechas y apodos) desde un archivo .json
-export async function importBundle(adm, data, approve) {
+export async function importBundle(adm, data, approve, replace = false) {
   const letters = Array.isArray(data) ? data : (data.letters || []);
-  const existing = new Set((await adm.be.list('letters', { select: 'letter_date, kind, status', limit: 5000 }))
-    .filter((l) => l.kind === 'daily' && l.status !== 'rejected').map((l) => l.letter_date));
-  let added = 0; const skipped = [];
+  const current = (await adm.be.list('letters', { select: 'id, letter_date, kind, status', limit: 5000 }))
+    .filter((l) => l.kind === 'daily' && l.status !== 'rejected');
+  const byDate = new Map(current.map((l) => [l.letter_date, l]));
+  const existing = new Set(byDate.keys());
+  let added = 0, replaced = 0; const skipped = [];
   for (const c of letters) {
     const date = c.letter_date || c.fecha;
     const body = String(c.body || c.texto || '').trim();
     const title = String(c.title || c.titulo || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !body || !title) { skipped.push(date || '¿sin fecha?'); continue; }
-    if (existing.has(date)) { skipped.push(date); continue; }
     const sentences = body.split(/(?<=[.!?…])\s+|\n+/).filter((x) => /\p{L}/u.test(x));
+    if (existing.has(date)) {
+      const old = byDate.get(date);
+      if (!replace || !old) { skipped.push(date); continue; }
+      await adm.be.update('letters', old.id, {
+        title: title.slice(0, 80), body, teaser: c.teaser || null, question: c.question || c.pregunta || null,
+        ...(c.category || c.tipo ? { category: c.category || c.tipo } : {}), is_mystery: !!(c.is_mystery || c.misterio),
+        length_words: countWords(body), opening: (sentences[0] || '').slice(0, 300), closing: (sentences[sentences.length - 1] || '').slice(0, 300),
+      });
+      replaced++; continue;
+    }
     await adm.be.insert('letters', {
       kind: 'daily', letter_date: date, title: title.slice(0, 80), body,
       teaser: c.teaser || null, question: c.question || c.pregunta || null,
@@ -521,5 +534,5 @@ export async function importBundle(adm, data, approve) {
     for (const k of ['how_i_talk', 'affection_style', 'humor_style']) if (data.profile[k] && !p[k]) row[k] = data.profile[k];
     if (Object.keys(row).length) { await adm.be.update('writing_profile', 1, row); extra += ' Tu forma de escribir, actualizada.'; }
   }
-  return `${added === 1 ? 'Una carta importada' : `${added} cartas importadas`}${approve ? (added === 1 ? ' y aprobada' : ' y aprobadas') : ' (pendientes de revisión)'}.${skipped.length ? ` Saltadas: ${skipped.join(', ')} (ya había carta o faltaban datos).` : ''}${extra}`;
+  return `${replaced ? `${replaced === 1 ? 'Una carta sustituida' : `${replaced} cartas sustituidas`} (mantienen su estado y su día). ` : ''}${added === 1 ? 'Una carta importada' : `${added} cartas importadas`}${approve ? (added === 1 ? ' y aprobada' : ' y aprobadas') : ' (pendientes de revisión)'}.${skipped.length ? ` Saltadas: ${skipped.join(', ')} (ya había carta o faltaban datos).` : ''}${extra}`;
 }
