@@ -114,33 +114,151 @@ export async function renderToday(adm) {
 // CARTAS
 // ------------------------------------------------------------------
 const filters = { status: '', kind: '', month: '' };
+
+// Acciones en bloque sobre varias cartas a la vez
+const BULK = [
+  { id: 'publish', label: 'Publicar', icon: 'check', cls: 'btn-gold' },
+  { id: 'pending_review', label: 'Pasar a pendiente', icon: 'eye' },
+  { id: 'draft', label: 'Pasar a borrador', icon: 'pen' },
+  { id: 'export', label: 'Descargar', icon: 'download' },
+  { id: 'delete', label: 'Borrar', icon: 'trash', cls: 'btn-danger' },
+];
+
+async function runBulk(adm, action, letters) {
+  const n = letters.length;
+  const pl = (x) => (x === 1 ? 'carta' : 'cartas');
+  if (action === 'export') {
+    const txt = letters.slice().sort((a, b) => a.letter_date.localeCompare(b.letter_date)).map((l) =>
+      `${fmtDate(l.letter_date)}\n${(l.title || '(sin título)').toUpperCase()}\n\n${(l.body || '').trim()}${l.question ? `\n\nPregunta: ${l.question}` : ''}`).join('\n\n\n— — —\n\n\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
+    a.download = `cartas-${todayMadrid()}.txt`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast(`${n} ${pl(n)} descargadas en un archivo de texto.`);
+    return false;
+  }
+  if (action === 'delete') {
+    if (!confirmDanger(`¿Borrar ${n} ${pl(n)} para siempre? También se borran sus respuestas y si ella las abrió. No se puede deshacer.`)) return false;
+    for (const l of letters) await adm.be.remove('letters', l.id);
+    toast(`${n} ${pl(n)} borradas.`);
+    return true;
+  }
+  if (action === 'publish') {
+    const ok = letters.filter((l) => l.body?.trim());
+    const now = new Date().toISOString();
+    for (const l of ok) {
+      if (l.status === 'published') continue;
+      await adm.be.update('letters', l.id, { status: 'published', published_at: now, publish_at: l.publish_at || madridToUtcISO(l.letter_date, adm.settings.publish_hour ?? 8) });
+    }
+    const skipped = n - ok.length;
+    toast(`Publicadas. Cada una se abre en su día.${skipped ? ` ${skipped} vacías no se han publicado.` : ''}`);
+    return true;
+  }
+  const label = action === 'draft' ? 'borrador' : 'pendiente';
+  if (action === 'draft' || action === 'pending_review') {
+    const live = letters.filter((l) => l.status === 'published').length;
+    if (live && !confirmDanger(`${live} de estas ${pl(live)} ya están publicadas: dejarán de verse en su web hasta que las vuelvas a publicar. ¿Seguir?`)) return false;
+    for (const l of letters) await adm.be.update('letters', l.id, { status: action });
+    toast(`${n} ${pl(n)} pasadas a ${label}.`);
+    return true;
+  }
+  return false;
+}
+
 export async function renderLetters(adm) {
   const [rows, readers] = await Promise.all([
     adm.be.list('letters', { select: '*, letter_states(user_id, opened_at, favorite)', order: 'letter_date', ascending: false, limit: 1000 }),
     adm.be.list('profiles', { select: 'id, role', eq: { role: 'reader' }, order: 'created_at' }).catch(() => []),
   ]);
   const readerIds = new Set(readers.map((r) => r.id));
+  const picked = new Set();
+  let selecting = false;
   adm.main.innerHTML = `<div class="row"><h1>Cartas</h1><span class="spacer"></span><a class="btn btn-gold" href="#/escribir">${icon('plus', 'icon-sm')} Nueva</a></div>
     <p class="lede">${rows.length} en total. Toca una para editarla, programarla o borrarla. «Ella» indica si ${esc(adm.settings.reader_name)} ya la ha abierto; lo que abras tú desde su web no cuenta.</p>
-    <form class="grid-3" id="flt" style="margin-bottom:1.2rem">
+    <form class="grid-3" id="flt" style="margin-bottom:1rem">
       ${sel('status', 'Estado', [['', 'Todos'], ...Object.entries(STATUS_LABEL)], filters.status)}
       ${sel('kind', 'Tipo', [['', 'Todos'], ...Object.entries(KIND_LABEL)], filters.kind)}
       ${inp('month', 'Mes', filters.month, { type: 'month' })}
     </form>
-    <table class="table responsive"><thead><tr><th>Fecha</th><th>Título</th><th>Tipo</th><th>Estado</th><th>Ella</th></tr></thead><tbody id="tb"></tbody></table>`;
-  const tb = $('#tb', adm.main);
+    <div class="row sel-tools" style="margin-bottom:1rem">
+      <button class="btn btn-sm" type="button" id="sel-all">${icon('check', 'icon-sm')} Seleccionar todas</button>
+      <button class="btn btn-sm" type="button" id="sel-some">Seleccionar</button>
+    </div>
+    <table class="table responsive" id="tbl"><thead><tr><th class="ck" hidden></th><th>Fecha</th><th>Título</th><th>Tipo</th><th>Estado</th><th>Ella</th></tr></thead><tbody id="tb"></tbody></table>
+    <div class="bulk-bar" id="bulk" hidden role="region" aria-label="Acciones con las cartas seleccionadas">
+      <div class="bulk-in">
+        <b id="bulk-n">0 seleccionadas</b>
+        <div class="bulk-actions">${BULK.map((b) => `<button class="btn btn-sm ${b.cls || ''}" type="button" data-bulk="${b.id}">${icon(b.icon, 'icon-sm')} ${b.label}</button>`).join('')}</div>
+        <button class="btn btn-sm btn-quiet" type="button" id="bulk-x">Cancelar</button>
+      </div>
+    </div>`;
+  const tb = $('#tb', adm.main), bar = $('#bulk', adm.main);
+  const shown = () => rows.filter((l) => (!filters.status || l.status === filters.status) && (!filters.kind || l.kind === filters.kind) && (!filters.month || l.letter_date.startsWith(filters.month)));
+  const sync = () => {
+    const f = shown();
+    const n = picked.size;
+    $('#bulk-n', adm.main).textContent = n === 1 ? '1 seleccionada' : `${n} seleccionadas`;
+    $$('[data-bulk]', bar).forEach((b) => { b.disabled = n === 0; });
+    bar.hidden = !selecting;
+    $('#tbl', adm.main).classList.toggle('selecting', selecting);
+    $('th.ck', adm.main).hidden = !selecting;
+    const all = f.length > 0 && f.every((l) => picked.has(l.id));
+    $('#sel-all', adm.main).innerHTML = `${icon('check', 'icon-sm')} ${all ? 'Quitar selección' : 'Seleccionar todas'}`;
+    $('#sel-some', adm.main).textContent = selecting ? 'Terminar' : 'Seleccionar';
+    $$('tr[data-id]', tb).forEach((tr) => {
+      const on = picked.has(tr.dataset.id);
+      tr.classList.toggle('picked', on);
+      tr.setAttribute('aria-selected', String(on));
+      const c = $('input[type=checkbox]', tr); if (c) c.checked = on;
+    });
+  };
   const draw = () => {
-    const f = rows.filter((l) => (!filters.status || l.status === filters.status) && (!filters.kind || l.kind === filters.kind) && (!filters.month || l.letter_date.startsWith(filters.month)));
+    const f = shown();
     tb.innerHTML = f.map((l) => {
       const s = (l.letter_states || []).find((x) => !x.user_id || readerIds.has(x.user_id));
-      return `<tr class="click" data-href="#/editor/${l.id}"><td class="num">${fmtDate(l.letter_date, { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+      return `<tr class="click" data-id="${l.id}" data-href="#/editor/${l.id}">
+        <td class="ck"${selecting ? '' : ' hidden'}><input type="checkbox" aria-label="Seleccionar ${esc(l.title || 'carta')}"></td>
+        <td class="num">${fmtDate(l.letter_date, { day: 'numeric', month: 'short', year: 'numeric' })}</td>
         <td class="t">${esc(l.title || '(sin título)')}${l.is_mystery ? ' <span class="muted">· misterio</span>' : ''}${l.unlock_type !== 'none' ? ' <span class="muted">· sellada</span>' : ''}</td>
         <td class="hide-m">${catPill(l.category || l.kind)}</td><td class="st">${pill(l.status)}</td>
         <td class="hide-m muted">${s?.opened_at ? 'Leída' : (l.status === 'published' ? 'Sin abrir' : '')}${s?.favorite ? ' · favorita' : ''}</td></tr>`;
-    }).join('') || '<tr><td colspan="5" class="muted">No hay cartas con estos filtros.</td></tr>';
-    $$('tr[data-href]', tb).forEach((tr) => tr.addEventListener('click', () => adm.go(tr.dataset.href)));
+    }).join('') || `<tr><td colspan="6" class="muted">No hay cartas con estos filtros.</td></tr>`;
+    $$('tr[data-id]', tb).forEach((tr) => tr.addEventListener('click', (e) => {
+      if (!selecting) { adm.go(tr.dataset.href); return; }
+      const id = tr.dataset.id;
+      if (e.target.matches('input[type=checkbox]') ? !e.target.checked : picked.has(id)) picked.delete(id); else picked.add(id);
+      sync();
+    }));
+    sync();
   };
-  $('#flt', adm.main).addEventListener('input', (e) => { Object.assign(filters, readForm(e.currentTarget)); Object.keys(filters).forEach((k) => { filters[k] = filters[k] || ''; }); draw(); });
+  $('#flt', adm.main).addEventListener('input', (e) => {
+    Object.assign(filters, readForm(e.currentTarget)); Object.keys(filters).forEach((k) => { filters[k] = filters[k] || ''; });
+    const ids = new Set(shown().map((l) => l.id)); [...picked].forEach((id) => { if (!ids.has(id)) picked.delete(id); });
+    draw();
+  });
+  $('#sel-all', adm.main).addEventListener('click', () => {
+    const f = shown();
+    const all = f.length > 0 && f.every((l) => picked.has(l.id));
+    selecting = true;
+    if (all) picked.clear(); else f.forEach((l) => picked.add(l.id));
+    draw();
+  });
+  $('#sel-some', adm.main).addEventListener('click', () => { selecting = !selecting; if (!selecting) picked.clear(); draw(); });
+  $('#bulk-x', adm.main).addEventListener('click', () => { selecting = false; picked.clear(); draw(); });
+  $$('[data-bulk]', bar).forEach((b) => b.addEventListener('click', async () => {
+    const chosen = rows.filter((l) => picked.has(l.id));
+    if (!chosen.length) return;
+    $$('[data-bulk]', bar).forEach((x) => { x.disabled = true; });
+    b.setAttribute('aria-busy', 'true');
+    try {
+      if (await runBulk(adm, b.dataset.bulk, chosen)) { adm.refresh(); return; }
+    } catch (err) {
+      toast(err.message || 'No se ha podido completar. Algunas cartas pueden haber cambiado ya.', { error: true });
+      adm.refresh(); return;
+    } finally { b.removeAttribute('aria-busy'); }
+    sync();
+  }));
   draw();
 }
 

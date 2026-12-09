@@ -126,3 +126,23 @@ details > summary { cursor: pointer; color: var(--ink-300); font-size: 0.85rem; 
   .table.responsive td.st { order: 1; justify-self: end; }
   .table.responsive td.t { order: 2; grid-column: 1 / -1; padding-top: 0.3rem; }
 }
+
+/* Selección de varias cartas */
+.table .ck { width: 44px; padding-right: 0; }
+.table .ck input { width: 20px; height: 20px; accent-color: var(--red-500); cursor: pointer; margin: 0; }
+.table.selecting tr.picked td { background: var(--pink-200); }
+.table.selecting tr.click:hover td { background: var(--pink-50); }
+.table.selecting tr.picked:hover td { background: var(--pink-200); }
+.bulk-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; padding: 10px max(16px, env(safe-area-inset-left, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--white); border-top: 2.5px solid var(--ink); box-shadow: 0 -10px 30px rgba(29, 11, 17, 0.12); }
+.bulk-in { max-width: 1080px; margin: 0 auto; display: flex; align-items: center; gap: 0.6rem 1rem; flex-wrap: wrap; }
+.bulk-in b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bulk-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; flex: 1; min-width: 0; }
+.adm-main:has(.bulk-bar:not([hidden])) { padding-bottom: 180px; }
+@media (min-width: 761px) { .bulk-bar { left: 248px; } }
+@media (max-width: 760px) {
+  .table.responsive tr { grid-template-columns: auto 1fr auto; }
+  .table.responsive td.ck { order: 0; grid-row: span 2; align-self: center; }
+  .table.responsive td.ck[hidden] { display: none; }
+  .table.responsive:not(.selecting) tr { grid-template-columns: 1fr auto; }
+  .bulk-in > b { width: 100%; }
+}
